@@ -1,4 +1,41 @@
 /*
+ *
+ *  hashspace.c
+ *  mulle-core-demo
+ *
+ *  Copyright (c) 2026 Nat! - Mulle kybernetiK.
+ *  All rights reserved.
+ *
+ *
+ *  Redistribution and use in source and binary forms, with or without
+ *  modification, are permitted provided that the following conditions are met:
+ *
+ *  Redistributions of source code must retain the above copyright notice, this
+ *  list of conditions and the following disclaimer.
+ *
+ *  Redistributions in binary form must reproduce the above copyright notice,
+ *  this list of conditions and the following disclaimer in the documentation
+ *  and/or other materials provided with the distribution.
+ *
+ *  Neither the name of Mulle kybernetiK nor the names of its contributors
+ *  may be used to endorse or promote products derived from this software
+ *  without specific prior written permission.
+ *
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ *  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ *  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ *  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ *  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ *  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ *  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ *  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ *  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ *  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ *
+ */
+
+/*
  * hashspace -- what a mulle-concurrent map accepts as a *hash*, and what it
  * does when you hand it one from outside its space.
  *
@@ -55,6 +92,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+# include <io.h>
+# define hs_read( fd, buf, n)   _read( fd, buf, n)
+#else
+# include <unistd.h>
+# define hs_read( fd, buf, n)   read( fd, buf, n)
+#endif
+
 
 #define HS_MAX_THREADS      64
 #define HS_DEFAULT_THREADS  4
@@ -97,13 +142,15 @@ struct hs_latency
 
 
 /*
- * The value for a key. Never 0 (that is EMPTY everywhere) and never INTPTR_MIN,
- * and derived from the key so that a lookup can be *verified* rather than just
- * counted: a slot that returns the wrong pointer is corrupt, not slow.
+ * The value for a key. Never 0 (that is EMPTY everywhere), never INTPTR_MIN,
+ * and even: the hashtable's default value mode seals bit 0, so an odd payload
+ * is rejected with EINVAL. Derived from the key so that a lookup can be
+ * *verified* rather than just counted: a slot that returns the wrong pointer is
+ * corrupt, not slow.
  */
 static void   *hs_value_for( long key)
 {
-   return( (void *) (intptr_t) ((uintptr_t) key * 16 + 1));
+   return( (void *) (intptr_t) ((uintptr_t) key * 16 + 2));
 }
 
 
@@ -405,35 +452,35 @@ static void   hs_dump_replace( const struct hs_options *options)
     * Separate statements throughout: calling a mutator inside the same printf
     * as a read of its effect leaves the order unspecified, and the read can win.
     */
-   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x1);
+   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x10);
    hs_fact( options, "replace.insert_a", "hashtable insert A", hs_rval_name( rval_int));
 
-   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x2);
+   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x20);
    hs_fact( options, "replace.insert_b", "hashtable insert B", hs_rval_name( rval_int));
 
    rval = mulle_concurrent_hashtable_lookup( &map, hash);
    hs_fact( options, "replace.lookup", "hashtable lookup",
-            rval == (void *) 0x1 ? "A (B was refused)" : "not A");
+            rval == (void *) 0x10 ? "A (B was refused)" : "not A");
 
-   rval_int = mulle_concurrent_hashtable_remove( &map, hash, (void *) 0x2);
+   rval_int = mulle_concurrent_hashtable_remove( &map, hash, (void *) 0x20);
    hs_fact( options, "replace.remove_b", "hashtable remove B", hs_rval_name( rval_int));
 
-   rval_int = mulle_concurrent_hashtable_remove( &map, hash, (void *) 0x1);
+   rval_int = mulle_concurrent_hashtable_remove( &map, hash, (void *) 0x10);
    hs_fact( options, "replace.remove_a", "hashtable remove A", hs_rval_name( rval_int));
 
-   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x2);
+   rval_int = mulle_concurrent_hashtable_insert( &map, hash, (void *) 0x20);
    hs_fact( options, "replace.insert_reuse", "hashtable insert B again",
             hs_rval_name( rval_int));
 
    old      = (void *) 0xdead;
-   rval_int = mulle_concurrent_hashtable_register( &map, hash, (void *) 0x3, &old);
+   rval_int = mulle_concurrent_hashtable_register( &map, hash, (void *) 0x30, &old);
    mulle_snprintf( result, sizeof( result), "%s p_old=%s",
              hs_rval_name( rval_int),
-             old == (void *) 0x2 ? "B" : (old == NULL ? "NULL" : "other"));
+             old == (void *) 0x20 ? "B" : (old == NULL ? "NULL" : "other"));
    hs_fact( options, "replace.register_live", "hashtable register C over B", result);
 
    old      = (void *) 0xdead;
-   rval_int = mulle_concurrent_hashtable_register( &map, (intptr_t) 0x400, (void *) 0x4, &old);
+   rval_int = mulle_concurrent_hashtable_register( &map, (intptr_t) 0x400, (void *) 0x40, &old);
    mulle_snprintf( result, sizeof( result), "%s p_old=%s",
              hs_rval_name( rval_int),
              old == NULL ? "NULL" : "other");
@@ -444,11 +491,11 @@ static void   hs_dump_replace( const struct hs_options *options)
             rval == MULLE_CONCURRENT_NO_POINTER ? "NO_POINTER (inserted)" :
             (rval == (void *) MULLE_CONCURRENT_INVALID_POINTER ? "INVALID_POINTER" : "existing"));
 
-   rval = mulle_concurrent_hashmap_register( &hashmap, (intptr_t) 0x800, (void *) 0x9);
+   rval = mulle_concurrent_hashmap_register( &hashmap, (intptr_t) 0x800, (void *) 0xc);
    hs_fact( options, "replace.hashmap_register_again", "hashmap register again",
             rval == (void *) 0x8 ? "the existing value" : "other");
 
-   rval_int = mulle_concurrent_hashmap_insert( &hashmap, (intptr_t) 0x800, (void *) 0x9);
+   rval_int = mulle_concurrent_hashmap_insert( &hashmap, (intptr_t) 0x800, (void *) 0xc);
    hs_fact( options, "replace.hashmap_insert_again", "hashmap insert again",
             hs_rval_name( rval_int));
 
@@ -1320,14 +1367,16 @@ static int   hs_child_values( int (*child_main)( void *, char *, size_t),
 
 /*
  * Turn what a child left behind into a verdict. The report is what it printed,
- * minus the newline it printed it with, because the verdict is embedded in a
- * line of ours.
+ * which the caller now reads from the child's stdout itself (mulle-spawn no
+ * longer collects it), minus the newline it printed it with, because the
+ * verdict is embedded in a line of ours. `length` is the report length; `result`
+ * carries the fate (status, exit code, signal).
  */
-static void   hs_verdict_from( struct mulle_spawn_result *result,
+static void   hs_verdict_from( char *report,
+                               size_t length,
+                               struct mulle_spawn_result *result,
                                struct hs_verdict *verdict)
 {
-   size_t   length;
-
    verdict->completed = 0;
    verdict->text[ 0]  = 0;
 
@@ -1338,15 +1387,14 @@ static void   hs_verdict_from( struct mulle_spawn_result *result,
       return;
    }
 
-   length = result->length;
-   while( length && (result->output[ length - 1] == '\n' ||
-                     result->output[ length - 1] == '\r'))
+   while( length && (report[ length - 1] == '\n' ||
+                     report[ length - 1] == '\r'))
       length--;
 
    if( length)
    {
-      result->output[ length] = 0;
-      mulle_snprintf( verdict->text, sizeof( verdict->text), "%s", result->output);
+      report[ length] = 0;
+      mulle_snprintf( verdict->text, sizeof( verdict->text), "%s", report);
       verdict->completed = 1;
       return;
    }
@@ -1379,14 +1427,19 @@ static void   hs_run_bounded_child( int (*child_main)( void *, char *, size_t),
                                     void *arg,
                                     struct hs_verdict *verdict)
 {
+   struct mulle_spawn_handle   handle;
    struct mulle_spawn_result   result;
    char                        value[ HS_CHILD_MAX_VALUES][ HS_CHILD_VALUE_LEN];
+   char                        report[ 128];
    // program, flag, mode, the values, and the NULL: one slot more than values
    char                        *argv[ HS_CHILD_MAX_VALUES + 4];
    char                        *name;
    char                        self[ 4096];
+   size_t                      length;
    int                         i;
+   int                         n;
    int                         nvalues;
+   int                         rval;
 
    name = hs_child_name( child_main);
    if( ! name || mulle_spawn_get_executable_path( self, sizeof( self)) < 0)
@@ -1403,16 +1456,48 @@ static void   hs_run_bounded_child( int (*child_main)( void *, char *, size_t),
 
    argv[ 0] = self;
    argv[ 1] = hs_child_flag;
-   argv[ 2] = name;
+   argv[ 2 ] = name;
    for( i = 0; i < nvalues; i++)
       argv[ 3 + i] = value[ i];
    argv[ 3 + nvalues] = NULL;
 
-   mulle_spawn_result_init( &result, NULL);
-   (void) mulle_spawn_run( argv, HS_CHILD_DEADLINE, &result);
+   /*
+    * The child prints one short line and exits. Capture is our job now, so we
+    * take its stdout as a pipe and read it ourselves -- but the deadline comes
+    * first: wait for it under HS_CHILD_DEADLINE, and if it is still there, end
+    * it. Only then read: the line is far smaller than a pipe buffer, so it is
+    * waiting in the pipe whether the child exited on its own or was killed, and
+    * reading after wait cannot deadlock.
+    */
+   rval = mulle_spawn_open( &handle, argv, MULLE_SPAWN_INHERIT, MULLE_SPAWN_PIPE,
+                            MULLE_SPAWN_INHERIT);
+   if( rval == -1)
+   {
+      mulle_spawn_result_init( &result);
+      result.status = mulle_spawn_failed;
+      hs_verdict_from( report, 0, &result, verdict);
+      return;
+   }
 
-   hs_verdict_from( &result, verdict);
-   mulle_spawn_result_done( &result);
+   if( mulle_spawn_wait( &handle, HS_CHILD_DEADLINE, &result) == 0)
+   {
+      mulle_spawn_terminate( &handle);
+      (void) mulle_spawn_wait( &handle, HS_CHILD_DEADLINE, &result);
+   }
+
+   length = 0;
+   while( length + 1 < sizeof( report))
+   {
+      n = (int) hs_read( handle.out, &report[ length], sizeof( report) - 1 - length);
+      if( n <= 0)
+         break;
+      length += (size_t) n;
+   }
+   report[ length] = 0;
+
+   mulle_spawn_close( &handle, NULL);
+
+   hs_verdict_from( report, length, &result, verdict);
 }
 
 
