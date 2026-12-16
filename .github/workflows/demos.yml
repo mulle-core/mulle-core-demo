@@ -59,7 +59,7 @@ jobs:
           # default branch only catches up when the release is distributed.
           tag="${MULLE_DEMO_GIT_TAG}"
           ref="${GITHUB_REF##*/}"
-          if [ -z "${tag}" ] && [ "${ref}" = "prerelease" ]
+          if [ -z "${tag}" ] && { [ "${ref}" = "prerelease" ] || [ "${ref}" = "latest-prerelease" ]; }
           then
              tag="prerelease"
           fi
