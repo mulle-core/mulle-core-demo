@@ -53,9 +53,19 @@ jobs:
 
       - name: configure
         run: |
+          # On the prerelease branch the demos must be built against the
+          # prerelease of the dependencies, not their published default branch:
+          # the amalgamated demos already use the prerelease APIs, and the
+          # default branch only catches up when the release is distributed.
+          tag="${MULLE_DEMO_GIT_TAG}"
+          ref="${GITHUB_REF##*/}"
+          if [ -z "${tag}" ] && [ "${ref}" = "prerelease" ]
+          then
+             tag="prerelease"
+          fi
           cmake -S . -B build \
              -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-             -DMULLE_DEMO_GIT_TAG="${MULLE_DEMO_GIT_TAG}"
+             -DMULLE_DEMO_GIT_TAG="${tag}"
 
       - name: build
         run: cmake --build build -j "$(nproc)"
